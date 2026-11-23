@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-[#faf7f4] text-stone-900 antialiased;
+  }
+}
+
+/* Custom tactile range slider for piece quantity selection */
+input[type="range"].quantity-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].quantity-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #c74f29;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(137, 52, 30, 0.35);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"].quantity-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  background: #a63d1f;
+}
+
+input[type="range"].quantity-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #c74f29;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(137, 52, 30, 0.35);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
