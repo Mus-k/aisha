@@ -285,7 +285,8 @@ function walkCategoryImages(
 }
 
 export function listProducts(): ProductItem[] {
-  ensureDirectories();
+  // Read-only: must not create folders here, because hosted platforms such
+  // as Vercel have a read-only filesystem and would crash the page.
   const metadataMap = readProductMetadataMap();
   const discovered: ProductItem[] = [];
 
