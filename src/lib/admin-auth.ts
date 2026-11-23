@@ -6,14 +6,16 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
 function getAdminConfig() {
   const username = process.env.ADMIN_USERNAME?.trim() || "admin";
-  const password =
-    process.env.ADMIN_PASSWORD || process.env.MYSQL_PASSWORD || "Aicha*2026";
+  // No fallback password: if ADMIN_PASSWORD is not set, admin login is disabled.
+  const password = process.env.ADMIN_PASSWORD || "";
   const secret =
     process.env.ADMIN_SESSION_SECRET?.trim() ||
-    crypto
-      .createHash("sha256")
-      .update(`${username}:${password}:aicha-shop`)
-      .digest("hex");
+    (password
+      ? crypto
+          .createHash("sha256")
+          .update(`${username}:${password}:aicha-shop`)
+          .digest("hex")
+      : "");
 
   return { username, password, secret };
 }
@@ -29,8 +31,9 @@ export function verifyAdminCredentials(
   password: string
 ): boolean {
   const cfg = getAdminConfig();
+  if (!cfg.password) return false;
   return (
-    safeEqualText(username.trim(), cfg.username) &&
+    safeEqualText(username.trim().toLowerCase(), cfg.username.toLowerCase()) &&
     safeEqualText(password, cfg.password)
   );
 }
@@ -64,6 +67,7 @@ export function verifySessionToken(
   if (!payload || !providedSig) return false;
 
   const cfg = getAdminConfig();
+  if (!cfg.password || !cfg.secret) return false;
   const expectedSig = crypto
     .createHmac("sha256", cfg.secret)
     .update(payload)

@@ -1,9 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
+import crypto from "node:crypto";
 import {
   DEFAULT_ORDER_ID,
+  IMAGES_DIR,
   ROOT_DIR,
+  buildApiImageUrl,
+  formatCategoryLabel,
+  getImageMimeType,
+  readProductMetadataMap,
+  resolveSafeImagePath,
+  sanitizeSegment,
+  sortProducts,
+  writeProductMetadataMap,
+  type ProductItem,
   createEmptyOrder,
   deleteLocalOrderById,
   listLocalOrders,
@@ -116,6 +127,18 @@ async function ensureSchema(pool: Pool): Promise<void> {
           CONSTRAINT fk_aicha_order
             FOREIGN KEY (order_id) REFERENCES aicha_orders(id)
             ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS aicha_products (
+          id VARCHAR(255) NOT NULL PRIMARY KEY,
+          name VARCHAR(255) NOT NULL DEFAULT '',
+          name_fr VARCHAR(255) NOT NULL DEFAULT '',
+          category_slug VARCHAR(120) NOT NULL DEFAULT 'general',
+          mime VARCHAR(64) NOT NULL DEFAULT 'image/jpeg',
+          image MEDIUMBLOB NOT NULL,
+          created_at DATETIME NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
     })().catch((err) => {
@@ -260,7 +283,7 @@ export async function writeOrder(order: OrderRecord): Promise<OrderRecord> {
   const pool = getMysqlPool();
   await ensureSchema(pool);
 
-  const products = listProducts();
+  const products = await getAllProducts();
   const productLookup = new Map(products.map((p) => [p.id, p]));
   const now = new Date();
   const createdAt = order.createdAt ? new Date(order.createdAt) : now;
@@ -387,5 +410,158 @@ export async function deleteOrderById(orderId: string): Promise<void> {
   await pool.query(`DELETE FROM aicha_orders WHERE id = ?`, [safeId]);
 }
 
-export const readOrderData = () => readOrderById(DEFAULT_ORDER_ID);
-export const writeOrderData = writeOrder;
+// ---------------------------------------------------------------------------
+// Products: built-in photos live in public/images. Products uploaded from the
+// admin are stored in MySQL when it is configured (so they survive on Vercel /
+// Netlify, where the filesystem is read-only) and on disk otherwise.
+// ---------------------------------------------------------------------------
+
+interface ProductRow extends RowDataPacket {
+  id: string;
+  name: string;
+  name_fr: string;
+  category_slug: string;
+}
+
+interface ProductImageRow extends RowDataPacket {
+  mime: string;
+  image: Buffer;
+}
+
+async function listDbProducts(): Promise<ProductItem[]> {
+  const pool = getMysqlPool();
+  await ensureSchema(pool);
+  const [rows] = await pool.query<ProductRow[]>(
+    `SELECT id, name, name_fr, category_slug FROM aicha_products`
+  );
+  return rows.map((row) => {
+    const filename = row.id.split("/").pop() ?? row.id;
+    const imageUrl = buildApiImageUrl(row.id);
+    return {
+      id: row.id,
+      category: formatCategoryLabel(row.category_slug),
+      categorySlug: row.category_slug,
+      filename,
+      name: row.name || filename,
+      nameFr: row.name_fr || undefined,
+      description: "",
+      imageUrl,
+      images: [{ relativePath: row.id, filename, url: imageUrl }],
+      isSample: false,
+      uploaded: true,
+    };
+  });
+}
+
+export async function getAllProducts(): Promise<ProductItem[]> {
+  const fileProducts = listProducts();
+  if (!isMysqlConfigured()) return fileProducts;
+  try {
+    const dbProducts = await listDbProducts();
+    const fileIds = new Set(fileProducts.map((p) => p.id));
+    return sortProducts([
+      ...fileProducts,
+      ...dbProducts.filter((p) => !fileIds.has(p.id)),
+    ]);
+  } catch (err) {
+    console.error("Could not load uploaded products from MySQL:", err);
+    return fileProducts;
+  }
+}
+
+export interface NewProductInput {
+  bytes: Buffer;
+  extension: ".jpg" | ".png";
+  name: string;
+  nameFr: string;
+  categorySlug: string;
+}
+
+export async function saveUploadedProduct(
+  input: NewProductInput
+): Promise<string> {
+  const slug = sanitizeSegment(input.categorySlug);
+  const stem = sanitizeSegment(input.name).slice(0, 60);
+  const filename = `${stem}-${crypto.randomBytes(3).toString("hex")}${
+    input.extension
+  }`;
+  const id = `${slug}/${filename}`;
+
+  if (isMysqlConfigured()) {
+    const pool = getMysqlPool();
+    await ensureSchema(pool);
+    await pool.query(
+      `INSERT INTO aicha_products (id, name, name_fr, category_slug, mime, image, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.name,
+        input.nameFr,
+        slug,
+        getImageMimeType(filename),
+        input.bytes,
+        new Date(),
+      ]
+    );
+    return id;
+  }
+
+  const targetDir = path.join(IMAGES_DIR, slug);
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(path.join(targetDir, filename), input.bytes);
+  const meta = readProductMetadataMap();
+  meta[id] = {
+    name: input.name,
+    nameFr: input.nameFr || undefined,
+    uploaded: true,
+  };
+  writeProductMetadataMap(meta);
+  return id;
+}
+
+/** Removes a product. Past orders keep their quantities for that product. */
+export async function deleteProduct(productId: string): Promise<boolean> {
+  let removed = false;
+
+  if (isMysqlConfigured()) {
+    const pool = getMysqlPool();
+    await ensureSchema(pool);
+    const [result] = await pool.query(
+      `DELETE FROM aicha_products WHERE id = ?`,
+      [productId]
+    );
+    removed = (result as { affectedRows?: number }).affectedRows === 1;
+  }
+
+  const filePath = resolveSafeImagePath(productId.split("/").filter(Boolean));
+  if (filePath) {
+    fs.unlinkSync(filePath);
+    const meta = readProductMetadataMap();
+    if (productId in meta) {
+      delete meta[productId];
+      writeProductMetadataMap(meta);
+    }
+    removed = true;
+  }
+
+  return removed;
+}
+
+export async function getProductImage(
+  productId: string
+): Promise<{ bytes: Buffer; mime: string } | null> {
+  const filePath = resolveSafeImagePath(productId.split("/").filter(Boolean));
+  if (filePath) {
+    return { bytes: fs.readFileSync(filePath), mime: getImageMimeType(filePath) };
+  }
+  if (!isMysqlConfigured()) return null;
+
+  const pool = getMysqlPool();
+  await ensureSchema(pool);
+  const [rows] = await pool.query<ProductImageRow[]>(
+    `SELECT mime, image FROM aicha_products WHERE id = ? LIMIT 1`,
+    [productId]
+  );
+  if (!rows[0]) return null;
+  return { bytes: Buffer.from(rows[0].image), mime: rows[0].mime };
+}

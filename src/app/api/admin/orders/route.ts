@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { deleteOrderById, isMysqlConfigured, listAllOrders } from "@/lib/db";
-import { listProducts } from "@/lib/storage";
+import {
+  deleteOrderById,
+  getAllProducts,
+  isMysqlConfigured,
+  listAllOrders,
+} from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +17,7 @@ export async function GET() {
   try {
     const [orders, products] = await Promise.all([
       listAllOrders(),
-      Promise.resolve(listProducts()),
+      getAllProducts(),
     ]);
     return NextResponse.json({
       orders,

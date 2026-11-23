@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { listAllOrders } from "@/lib/db";
+import { getAllProducts, listAllOrders } from "@/lib/db";
 import { generateAllOrdersPdf } from "@/lib/pdf";
-import { listProducts } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +12,7 @@ export async function GET() {
 
   try {
     const orders = await listAllOrders();
-    const products = listProducts();
+    const products = await getAllProducts();
     const pdfBytes = await generateAllOrdersPdf(orders, products);
 
     return new NextResponse(Buffer.from(pdfBytes), {

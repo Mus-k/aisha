@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import {
   PDFDocument,
   StandardFonts,
@@ -8,11 +6,8 @@ import {
   type PDFImage,
   type PDFPage,
 } from "pdf-lib";
-import {
-  resolveSafeImagePath,
-  type OrderRecord,
-  type ProductItem,
-} from "./storage";
+import { getProductImage } from "./db";
+import type { OrderRecord, ProductItem } from "./storage";
 
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
@@ -72,21 +67,13 @@ async function loadEmbeddedImage(
     return cache.get(productId) ?? null;
   }
 
-  const segments = productId.split("/").filter(Boolean);
-  const filePath = resolveSafeImagePath(segments);
-  if (!filePath) {
-    cache.set(productId, null);
-    return null;
-  }
-
   try {
-    const ext = path.extname(filePath).toLowerCase();
-    const bytes = fs.readFileSync(filePath);
+    const image = await getProductImage(productId);
     let embedded: PDFImage | null = null;
-    if (ext === ".jpg" || ext === ".jpeg") {
-      embedded = await pdfDoc.embedJpg(bytes);
-    } else if (ext === ".png") {
-      embedded = await pdfDoc.embedPng(bytes);
+    if (image?.mime === "image/jpeg") {
+      embedded = await pdfDoc.embedJpg(image.bytes);
+    } else if (image?.mime === "image/png") {
+      embedded = await pdfDoc.embedPng(image.bytes);
     }
     cache.set(productId, embedded);
     return embedded;
@@ -189,19 +176,34 @@ async function renderOrderIntoDocument(
       });
 
       const customerLabel = order.customerName.trim() || "Walk-in / Unnamed Customer";
+      const isCombined = order.id === "all-orders";
       const phoneLabel = order.customerPhone.trim() || "Not provided";
-      const savedLabel = formatDateLabel(order.updatedAt ?? order.createdAt);
+      const savedLabel = formatDateLabel(order.createdAt);
 
       page.drawText(
-        fitText(`Customer: ${customerLabel}`, fonts.bold, 10, 300),
+        fitText(isCombined ? customerLabel : `Customer: ${customerLabel}`, fonts.bold, 10, 300),
         { x: MARGIN + 12, y: y - 18, size: 10, font: fonts.bold, color: DARK_TEXT }
       );
       page.drawText(
-        fitText(`Phone / WhatsApp: ${phoneLabel}`, fonts.regular, 9, 300),
+        fitText(
+          isCombined
+            ? "Quantities from all submissions are added together"
+            : `Phone / WhatsApp: ${phoneLabel}`,
+          fonts.regular,
+          9,
+          300
+        ),
         { x: MARGIN + 12, y: y - 34, size: 9, font: fonts.regular, color: MUTED_TEXT }
       );
       page.drawText(
-        fitText(`Order ID: ${order.id}   |   Saved: ${savedLabel}`, fonts.regular, 8.5, 340),
+        fitText(
+          isCombined
+            ? `Last submission: ${savedLabel}`
+            : `Order ID: ${order.id}   |   Submitted: ${savedLabel}`,
+          fonts.regular,
+          8.5,
+          340
+        ),
         { x: MARGIN + 12, y: y - 50, size: 8.5, font: fonts.regular, color: MUTED_TEXT }
       );
 
@@ -231,6 +233,18 @@ async function renderOrderIntoDocument(
       });
 
       y -= 76;
+
+      const notes = order.notes.replace(/\s+/g, " ").trim();
+      if (notes) {
+        page.drawText(fitText(`Notes: ${notes}`, fonts.regular, 9, CONTENT_WIDTH - 12), {
+          x: MARGIN + 6,
+          y: y - 4,
+          size: 9,
+          font: fonts.regular,
+          color: DARK_TEXT,
+        });
+        y -= 18;
+      }
     }
 
     // Table header
@@ -446,18 +460,40 @@ export async function generateAllOrdersPdf(
       color: MUTED_TEXT,
     });
   } else {
-    for (let i = 0; i < orders.length; i += 1) {
-      await renderOrderIntoDocument(
-        pdfDoc,
-        orders[i],
-        productMap,
-        { regular, bold },
-        imageCache,
-        `Submission ${i + 1} of ${orders.length} - Generated ${formatDateLabel(
-          new Date().toISOString()
-        )}`
+    // One combined list: every product from every submission, quantities
+    // added together, so nothing is hidden on a later page.
+    const combined: Record<string, number> = {};
+    let latest = 0;
+    for (const order of orders) {
+      for (const [productId, qty] of Object.entries(order.quantities)) {
+        if (qty > 0) combined[productId] = (combined[productId] ?? 0) + qty;
+      }
+      latest = Math.max(
+        latest,
+        Date.parse(order.updatedAt ?? order.createdAt) || 0
       );
     }
+    const latestIso = new Date(latest || Date.now()).toISOString();
+    const count = orders.length;
+
+    await renderOrderIntoDocument(
+      pdfDoc,
+      {
+        id: "all-orders",
+        customerName: `All orders combined (${count} submission${
+          count === 1 ? "" : "s"
+        })`,
+        customerPhone: "",
+        notes: "",
+        quantities: combined,
+        createdAt: latestIso,
+        updatedAt: latestIso,
+      },
+      productMap,
+      { regular, bold },
+      imageCache,
+      `All Orders - Generated ${formatDateLabel(new Date().toISOString())}`
+    );
   }
 
   addPageNumbers(pdfDoc, regular);

@@ -23,8 +23,11 @@ const UPPERCASE_WORDS = new Set(["us", "lv", "rb", "lt1660", "t0607"]);
 
 export interface ProductMetadata {
   name?: string;
+  nameFr?: string;
   description?: string;
   category?: string;
+  /** True for products added through the admin upload form. */
+  uploaded?: boolean;
 }
 
 export interface ProductImage {
@@ -39,8 +42,12 @@ export interface ProductItem {
   categorySlug: string;
   filename: string;
   name: string;
+  /** Optional French name entered by the admin for uploaded products. */
+  nameFr?: string;
   description: string;
   imageUrl: string;
+  /** True when the product was added through the admin upload form. */
+  uploaded?: boolean;
   images: ProductImage[];
   isSample: boolean;
 }
@@ -75,6 +82,35 @@ export function getImageMimeType(filename: string): string {
 
 function buildImageUrl(segments: string[]): string {
   return `/images/${segments.map((seg) => encodeURIComponent(seg)).join("/")}`;
+}
+
+/** URL served by the /api/images route (works for uploaded products too). */
+export function buildApiImageUrl(productId: string): string {
+  return `/api/images/${productId
+    .split("/")
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join("/")}`;
+}
+
+export const CATEGORY_SLUGS = [
+  "dress-shoes",
+  "sandals-slides",
+  "jeans",
+  "pantolon",
+  "shirts",
+  "general",
+] as const;
+
+export function sortProducts(items: ProductItem[]): ProductItem[] {
+  return items.sort((a, b) => {
+    const catCmp = a.category.localeCompare(b.category);
+    if (catCmp !== 0) return catCmp;
+    return a.name.localeCompare(b.name, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    });
+  });
 }
 
 export function resolveSafeImagePath(rawSegments: string[]): string | null {
@@ -221,7 +257,9 @@ function walkCategoryImages(
       const relSegments = [...segments, entry.name];
       const id = relSegments.join("/");
       const meta = metadataMap[id] ?? metadataMap[entry.name];
-      const imageUrl = buildImageUrl(relSegments);
+      const imageUrl = meta?.uploaded
+        ? buildApiImageUrl(id)
+        : buildImageUrl(relSegments);
 
       items.push({
         id,
@@ -229,6 +267,8 @@ function walkCategoryImages(
         categorySlug,
         filename: entry.name,
         name: meta?.name?.trim() || formatProductName(entry.name),
+        nameFr: meta?.nameFr?.trim() || undefined,
+        uploaded: meta?.uploaded ? true : undefined,
         description: meta?.description?.trim() || "",
         imageUrl,
         images: [
@@ -254,14 +294,7 @@ export function listProducts(): ProductItem[] {
   const realProducts = discovered.filter((item) => !item.isSample);
   const activeProducts = realProducts.length > 0 ? realProducts : discovered;
 
-  return activeProducts.sort((a, b) => {
-    const catCmp = a.category.localeCompare(b.category);
-    if (catCmp !== 0) return catCmp;
-    return a.name.localeCompare(b.name, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    });
-  });
+  return sortProducts(activeProducts);
 }
 
 function cleanQuantitiesRecord(raw: unknown): Record<string, number> {

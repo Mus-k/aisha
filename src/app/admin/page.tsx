@@ -1,6 +1,5 @@
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { isMysqlConfigured, listAllOrders } from "@/lib/db";
-import { listProducts } from "@/lib/storage";
+import { getAllProducts, isMysqlConfigured, listAllOrders } from "@/lib/db";
 import AdminDashboardClient from "@/components/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +9,7 @@ export default async function AdminPage() {
   const storageMode = isMysqlConfigured() ? "mysql" : "local";
 
   const [orders, products] = authenticated
-    ? await Promise.all([listAllOrders(), Promise.resolve(listProducts())])
+    ? await Promise.all([listAllOrders(), getAllProducts()])
     : [[], []];
 
   return (

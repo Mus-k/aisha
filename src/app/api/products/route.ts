@@ -1,193 +1,127 @@
-import fs from "node:fs";
-import path from "node:path";
 import { NextResponse } from "next/server";
-import { readOrderData, writeOrderData } from "@/lib/db";
-import {
-  IMAGES_DIR,
-  ensureDirectories,
-  formatProductName,
-  isSupportedImage,
-  listProducts,
-  readProductMetadataMap,
-  resolveSafeImagePath,
-  sanitizeImageFilename,
-  sanitizeSegment,
-  writeProductMetadataMap,
-} from "@/lib/storage";
+import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { deleteProduct, getAllProducts, saveUploadedProduct } from "@/lib/db";
+import { CATEGORY_SLUGS } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // stays under hosting request limits
+
+function detectImageExtension(bytes: Buffer): ".jpg" | ".png" | null {
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return ".jpg";
+  }
+  if (
+    bytes.length > 8 &&
+    bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return ".png";
+  }
+  return null;
+}
+
+function unauthorized() {
+  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+}
+
 export async function GET() {
-  const products = listProducts();
-  return NextResponse.json({
-    products,
-    imagesDirectory: "public/images",
-  });
+  return NextResponse.json({ products: await getAllProducts() });
 }
 
+/** Admin: add a product (multipart form: file, name, nameFr, category). */
 export async function POST(request: Request) {
-  ensureDirectories();
-  const contentType = request.headers.get("content-type") || "";
+  if (!(await isAdminAuthenticated())) return unauthorized();
 
-  if (contentType.includes("application/json")) {
-    const body = (await request.json()) as {
-      id?: string;
-      name?: string;
-      description?: string;
-      category?: string;
-    };
-    const key = (body.id || "").trim();
-    if (!key) {
-      return NextResponse.json(
-        { error: "Missing product identifier" },
-        { status: 400 }
-      );
-    }
-
-    const segments = key.split("/").filter(Boolean);
-    if (!resolveSafeImagePath(segments)) {
-      return NextResponse.json(
-        { error: "Product image not found" },
-        { status: 404 }
-      );
-    }
-
-    const metadataMap = readProductMetadataMap();
-    metadataMap[key] = {
-      name:
-        typeof body.name === "string"
-          ? body.name.trim()
-          : metadataMap[key]?.name,
-      description:
-        typeof body.description === "string"
-          ? body.description.trim()
-          : metadataMap[key]?.description,
-      category:
-        typeof body.category === "string"
-          ? body.category.trim()
-          : metadataMap[key]?.category,
-    };
-    writeProductMetadataMap(metadataMap);
-
-    return NextResponse.json({ products: listProducts() });
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return NextResponse.json({ error: "Invalid upload." }, { status: 400 });
   }
 
-  if (contentType.includes("multipart/form-data")) {
-    const formData = await request.formData();
-    const files = formData.getAll("files");
-    const folderRaw = formData.get("folder");
-    const customName = formData.get("name");
-    const customDescription = formData.get("description");
+  const file = formData.get("file");
+  const name = String(formData.get("name") ?? "").trim().slice(0, 120);
+  const nameFr = String(formData.get("nameFr") ?? "").trim().slice(0, 120);
+  const category = String(formData.get("category") ?? "general");
 
-    if (files.length === 0) {
-      return NextResponse.json(
-        { error: "No image files provided" },
-        { status: 400 }
-      );
-    }
+  if (!(file instanceof File) || file.size === 0) {
+    return NextResponse.json({ error: "Please choose a photo." }, { status: 400 });
+  }
+  if (!name) {
+    return NextResponse.json(
+      { error: "Please enter a product name." },
+      { status: 400 }
+    );
+  }
+  if (!(CATEGORY_SLUGS as readonly string[]).includes(category)) {
+    return NextResponse.json({ error: "Unknown category." }, { status: 400 });
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    return NextResponse.json(
+      { error: "Photo is too large (max 4 MB)." },
+      { status: 400 }
+    );
+  }
 
-    const folderName =
-      typeof folderRaw === "string" && folderRaw.trim()
-        ? sanitizeSegment(folderRaw)
-        : "general";
-    const targetDir = path.join(IMAGES_DIR, folderName);
-    fs.mkdirSync(targetDir, { recursive: true });
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const extension = detectImageExtension(bytes);
+  if (!extension) {
+    return NextResponse.json(
+      { error: "Photo must be a JPEG or PNG image." },
+      { status: 400 }
+    );
+  }
 
-    const metadataMap = readProductMetadataMap();
-    const uploadedFilenames: string[] = [];
-
-    for (const item of files) {
-      if (!(item instanceof File)) continue;
-      if (!isSupportedImage(item.name)) {
-        return NextResponse.json(
-          { error: `Unsupported image format: ${item.name}` },
-          { status: 400 }
-        );
-      }
-
-      let safeName = sanitizeImageFilename(item.name);
-      if (fs.existsSync(path.join(targetDir, safeName))) {
-        const ext = path.extname(safeName);
-        const stem = safeName.slice(0, safeName.length - ext.length);
-        safeName = `${stem}-${Date.now()}${ext}`;
-      }
-
-      const arrayBuffer = await item.arrayBuffer();
-      fs.writeFileSync(
-        path.join(targetDir, safeName),
-        Buffer.from(arrayBuffer)
-      );
-      const id = `${folderName}/${safeName}`;
-      uploadedFilenames.push(id);
-
-      if (
-        files.length === 1 &&
-        (typeof customName === "string" || typeof customDescription === "string")
-      ) {
-        metadataMap[id] = {
-          name:
-            typeof customName === "string" && customName.trim()
-              ? customName.trim()
-              : formatProductName(safeName),
-          description:
-            typeof customDescription === "string"
-              ? customDescription.trim()
-              : "",
-        };
-      }
-    }
-
-    writeProductMetadataMap(metadataMap);
-
-    return NextResponse.json({
-      uploaded: uploadedFilenames,
-      products: listProducts(),
+  try {
+    const id = await saveUploadedProduct({
+      bytes,
+      extension,
+      name,
+      nameFr,
+      categorySlug: category,
     });
+    return NextResponse.json({ id, products: await getAllProducts() });
+  } catch (err) {
+    console.error("Product upload failed:", err);
+    const readOnly = (err as { code?: string })?.code === "EROFS";
+    return NextResponse.json(
+      {
+        error: readOnly
+          ? "This hosting cannot save files. Connect the MySQL database to upload products."
+          : "Could not save the product. Please try again.",
+      },
+      { status: 500 }
+    );
   }
-
-  return NextResponse.json(
-    { error: "Unsupported request body" },
-    { status: 400 }
-  );
 }
 
+/** Admin: remove a product by id. */
 export async function DELETE(request: Request) {
-  ensureDirectories();
-  const url = new URL(request.url);
-  const clearSamples = url.searchParams.get("clearSamples") === "true";
-  const targetId = url.searchParams.get("id");
+  if (!(await isAdminAuthenticated())) return unauthorized();
 
-  const metadataMap = readProductMetadataMap();
-  const orderData = await readOrderData();
-
-  if (clearSamples) {
-    const entries = fs.readdirSync(IMAGES_DIR, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.startsWith("sample-")) {
-        fs.unlinkSync(path.join(IMAGES_DIR, entry.name));
-        delete metadataMap[entry.name];
-        delete orderData.quantities[entry.name];
-      }
-    }
-    writeProductMetadataMap(metadataMap);
-    await writeOrderData(orderData);
-    return NextResponse.json({ products: listProducts(), order: orderData });
-  }
-
-  if (!targetId) {
+  const id = new URL(request.url).searchParams.get("id")?.trim();
+  if (!id) {
     return NextResponse.json({ error: "Missing product id" }, { status: 400 });
   }
 
-  const segments = targetId.split("/").filter(Boolean);
-  const filePath = resolveSafeImagePath(segments);
-  if (filePath) {
-    fs.unlinkSync(filePath);
+  try {
+    const removed = await deleteProduct(id);
+    if (!removed) {
+      return NextResponse.json({ error: "Product not found." }, { status: 404 });
+    }
+    return NextResponse.json({ products: await getAllProducts() });
+  } catch (err) {
+    console.error("Product delete failed:", err);
+    const readOnly = ["EROFS", "EACCES", "EPERM"].includes(
+      (err as { code?: string })?.code ?? ""
+    );
+    return NextResponse.json(
+      {
+        error: readOnly
+          ? "Built-in products cannot be removed on this hosting. Delete the image from the project and redeploy."
+          : "Could not delete the product.",
+      },
+      { status: 500 }
+    );
   }
-
-  delete metadataMap[targetId];
-  delete orderData.quantities[targetId];
-  writeProductMetadataMap(metadataMap);
-  await writeOrderData(orderData);
-
-  return NextResponse.json({ products: listProducts(), order: orderData });
 }

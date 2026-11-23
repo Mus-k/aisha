@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import {
-  isMysqlConfigured,
-  readOrderData,
-  testAndSaveMysqlConfig,
-} from "@/lib/db";
+import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { isMysqlConfigured, testAndSaveMysqlConfig } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  if (!(await isAdminAuthenticated())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   return NextResponse.json({
     configured: isMysqlConfigured(),
     host: process.env.MYSQL_HOST || "",
@@ -20,6 +20,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!(await isAdminAuthenticated())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   if (process.env.VERCEL) {
     return NextResponse.json(
       {
@@ -63,12 +66,7 @@ export async function POST(request: Request) {
 
   try {
     await testAndSaveMysqlConfig({ host, port, database, user, password });
-    const order = await readOrderData();
-    return NextResponse.json({
-      connected: true,
-      storageMode: "mysql",
-      order,
-    });
+    return NextResponse.json({ connected: true, storageMode: "mysql" });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Could not connect to Hostinger MySQL";

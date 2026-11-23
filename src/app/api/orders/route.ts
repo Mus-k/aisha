@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { writeOrder } from "@/lib/db";
-import { listProducts, parseStrictQuantity } from "@/lib/storage";
+import { getAllProducts, writeOrder } from "@/lib/db";
+import { parseStrictQuantity } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const knownProductIds = new Set(listProducts().map((p) => p.id));
+  const knownProductIds = new Set((await getAllProducts()).map((p) => p.id));
   const quantities: Record<string, number> = {};
 
   for (const [productId, rawQty] of Object.entries(

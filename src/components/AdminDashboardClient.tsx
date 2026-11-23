@@ -6,6 +6,7 @@ import {
   Database,
   ExternalLink,
   FileDown,
+  ImagePlus,
   Lock,
   LogOut,
   PackageCheck,
@@ -14,6 +15,7 @@ import {
   User,
 } from "lucide-react";
 import type { OrderRecord, ProductItem } from "@/lib/storage";
+import ProductManager from "./ProductManager";
 
 interface AdminDashboardClientProps {
   initialAuthenticated: boolean;
@@ -38,6 +40,7 @@ export default function AdminDashboardClient({
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [showProducts, setShowProducts] = useState(false);
 
   const productMap = useMemo(
     () => new Map(productList.map((p) => [p.id, p])),
@@ -107,6 +110,9 @@ export default function AdminDashboardClient({
   };
 
   const handleDeleteOrder = async (id: string) => {
+    if (!window.confirm("Delete this order permanently? This cannot be undone.")) {
+      return;
+    }
     const res = await fetch(
       `/api/admin/orders?id=${encodeURIComponent(id)}`,
       { method: "DELETE" }
@@ -139,15 +145,15 @@ export default function AdminDashboardClient({
                 htmlFor="admin-username"
                 className="mb-1 block text-xs font-semibold text-stone-700"
               >
-                Username
+                Email
               </label>
               <input
                 id="admin-username"
-                type="text"
+                type="email"
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
+                placeholder="you@example.com"
                 required
                 className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm text-stone-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
               />
@@ -244,6 +250,20 @@ export default function AdminDashboardClient({
 
             <button
               type="button"
+              onClick={() => setShowProducts((prev) => !prev)}
+              aria-expanded={showProducts}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                showProducts
+                  ? "border-stone-900 bg-stone-900 text-white"
+                  : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+              }`}
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              Products
+            </button>
+
+            <button
+              type="button"
               onClick={fetchOrders}
               disabled={isRefreshing}
               className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
@@ -275,6 +295,14 @@ export default function AdminDashboardClient({
       </header>
 
       <main className="mx-auto max-w-5xl space-y-5 px-4 pt-6 sm:px-6">
+        {showProducts && (
+          <ProductManager
+            products={productList}
+            onProductsChange={setProductList}
+            onUnauthorized={() => setAuthenticated(false)}
+          />
+        )}
+
         {orders.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-stone-300 bg-white p-12 text-center">
             <PackageCheck className="mx-auto mb-3 h-10 w-10 text-stone-400" />
@@ -282,8 +310,8 @@ export default function AdminDashboardClient({
               No customer submissions yet
             </h2>
             <p className="mt-1 text-xs text-stone-500">
-              When any customer enters piece quantities and clicks Save on the
-              storefront, their order appears here ready for PDF download.
+              When the customer enters piece quantities and taps Submit on the
+              storefront, the order appears here ready for PDF download.
             </p>
           </div>
         ) : (
@@ -318,14 +346,17 @@ export default function AdminDashboardClient({
                         <span className="font-mono text-[11px]">
                           ID: {order.id}
                         </span>
-                        {(order.updatedAt || order.createdAt) && (
+                        {order.createdAt && (
                           <span>
-                            {new Date(
-                              order.updatedAt ?? order.createdAt
-                            ).toLocaleString()}
+                            {new Date(order.createdAt).toLocaleString()}
                           </span>
                         )}
                       </div>
+                      {order.notes?.trim() && (
+                        <p className="mt-1 whitespace-pre-line text-xs text-stone-700">
+                          Notes: {order.notes}
+                        </p>
+                      )}
                     </div>
                   </div>
 

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Aicha Shop — Turkey Product Order Portal",
+  title: "Aicha Shop — Commande de produits",
   description:
-    "Browse product photos from Turkey, enter the exact number of pieces needed, and save your order quantities.",
+    "Parcourez les photos des produits, indiquez le nombre de pièces souhaité et envoyez votre commande.",
 };
 
 export default function RootLayout({
@@ -13,7 +13,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="fr">
       <body className="min-h-screen font-sans selection:bg-brand-200 selection:text-brand-900">
         {children}
       </body>

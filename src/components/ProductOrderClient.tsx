@@ -7,37 +7,52 @@ import {
   GalleryHorizontal,
   LayoutGrid,
   Maximize2,
-  PackageCheck,
-  SaveAll,
   X,
 } from "lucide-react";
-import type { OrderRecord, ProductItem } from "@/lib/storage";
+import type { ProductItem } from "@/lib/storage";
+import {
+  DEFAULT_LANG,
+  LANG_STORAGE_KEY,
+  TRANSLATIONS,
+  type Lang,
+} from "@/lib/i18n";
+import { PRODUCT_NAMES_FR } from "@/lib/product-names-fr";
 import QuantityControl, { parseDraftNumber } from "./QuantityControl";
-import OrderSummaryModal from "./OrderSummaryModal";
 
 interface ProductOrderClientProps {
   initialProducts: ProductItem[];
-  initialOrder: OrderRecord;
 }
 
 type ViewMode = "slider" | "list";
 
-const ORDER_ID_STORAGE_KEY = "aicha_order_id";
+const CART_STORAGE_KEY = "aicha_cart";
 
-function generateVisitorOrderId(): string {
-  const rand = Math.random().toString(36).slice(2, 7);
-  return `cust-${Date.now().toString(36)}-${rand}`;
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
 }
 
 interface ProductImageBoxProps {
   product: ProductItem;
   onZoom: () => void;
+  zoomLabel: string;
   aspectClass?: string;
 }
 
 function ProductImageBox({
   product,
   onZoom,
+  zoomLabel,
   aspectClass = "aspect-square sm:aspect-[4/3]",
 }: ProductImageBoxProps) {
   const [src, setSrc] = useState(product.imageUrl);
@@ -65,7 +80,7 @@ function ProductImageBox({
       <button
         type="button"
         onClick={onZoom}
-        aria-label={`Zoom ${product.name}`}
+        aria-label={`${zoomLabel} ${product.name}`}
         className="absolute right-3 top-3 rounded-full bg-white/90 p-2 text-stone-700 shadow-sm backdrop-blur-sm transition hover:bg-white"
       >
         <Maximize2 className="h-4 w-4" />
@@ -76,78 +91,69 @@ function ProductImageBox({
 
 export default function ProductOrderClient({
   initialProducts,
-  initialOrder,
 }: ProductOrderClientProps) {
-  const [products] = useState<ProductItem[]>(initialProducts);
-  const [orderId, setOrderId] = useState(initialOrder.id);
-  const [customerName, setCustomerName] = useState(initialOrder.customerName);
-  const [customerPhone, setCustomerPhone] = useState(
-    initialOrder.customerPhone
-  );
-  const [savedQuantities, setSavedQuantities] = useState<Record<string, number>>(
-    initialOrder.quantities
-  );
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
-  const [updatedAt, setUpdatedAt] = useState<string | null>(
-    initialOrder.updatedAt
+  const [hydrated, setHydrated] = useState(false);
+  const [lang, setLang] = useState<Lang>(DEFAULT_LANG);
+  const t = TRANSLATIONS[lang];
+
+  // Show French product names when the page is in French.
+  const products = useMemo<ProductItem[]>(
+    () =>
+      lang === "fr"
+        ? initialProducts.map((p) => ({
+            ...p,
+            name: PRODUCT_NAMES_FR[p.id] ?? p.nameFr ?? p.name,
+          }))
+        : initialProducts,
+    [initialProducts, lang]
   );
-  const [storageMode, setStorageMode] = useState<"mysql" | "local">(
-    initialOrder.storageMode ?? "local"
-  );
+
+  const changeLang = (next: Lang) => {
+    setLang(next);
+    writeStorage(LANG_STORAGE_KEY, next);
+  };
+
+  useEffect(() => {
+    const stored = readStorage<string>(LANG_STORAGE_KEY, DEFAULT_LANG);
+    if (stored === "fr" || stored === "en") setLang(stored);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [activeSlide, setActiveSlide] = useState(0);
-  const [savingMap, setSavingMap] = useState<Record<string, boolean>>({});
-  const [justSavedMap, setJustSavedMap] = useState<Record<string, boolean>>({});
-  const [errorMap, setErrorMap] = useState<Record<string, string>>({});
-  const [isSavingAll, setIsSavingAll] = useState(false);
 
   const [zoomedProduct, setZoomedProduct] = useState<ProductItem | null>(null);
-  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<{
+    productId: string;
+    message: string;
+  } | null>(null);
+  const [sentQuantities, setSentQuantities] = useState<Record<string, number>>(
+    {}
+  );
 
-  const showToast = (message: string) => {
-    setToast(message);
-    setTimeout(() => {
-      setToast((current) => (current === message ? null : current));
-    }, 3000);
-  };
-
-  // Initialize per-visitor orderId and restore their saved quantities
+  // Restore quantities typed earlier in this browser (survives a refresh).
   useEffect(() => {
-    let visitorId = "";
-    try {
-      visitorId = localStorage.getItem(ORDER_ID_STORAGE_KEY) || "";
-      if (!visitorId) {
-        visitorId = generateVisitorOrderId();
-        localStorage.setItem(ORDER_ID_STORAGE_KEY, visitorId);
+    const knownIds = new Set(initialProducts.map((p) => p.id));
+    const storedCart = readStorage<Record<string, string>>(CART_STORAGE_KEY, {});
+    const cleanCart: Record<string, string> = {};
+    for (const [id, value] of Object.entries(storedCart)) {
+      if (knownIds.has(id) && typeof value === "string" && /^\d+$/.test(value)) {
+        cleanCart[id] = value;
       }
-    } catch {
-      visitorId = generateVisitorOrderId();
     }
+    setDraftValues(cleanCart);
 
-    setOrderId(visitorId);
+    setHydrated(true);
+  }, [initialProducts]);
 
-    fetch(`/api/orders?orderId=${encodeURIComponent(visitorId)}`, {
-      cache: "no-store",
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((order: OrderRecord | null) => {
-        if (!order) return;
-        setCustomerName(order.customerName || "");
-        setCustomerPhone(order.customerPhone || "");
-        setSavedQuantities(order.quantities || {});
-        setUpdatedAt(order.updatedAt || null);
-        if (order.storageMode) setStorageMode(order.storageMode);
-
-        const nextDrafts: Record<string, string> = {};
-        for (const [id, qty] of Object.entries(order.quantities || {})) {
-          if (qty > 0) nextDrafts[id] = String(qty);
-        }
-        setDraftValues(nextDrafts);
-      })
-      .catch(() => {});
-  }, []);
+  useEffect(() => {
+    if (hydrated) writeStorage(CART_STORAGE_KEY, draftValues);
+  }, [draftValues, hydrated]);
 
   useEffect(() => {
     if (viewMode !== "slider" || products.length <= 1) return;
@@ -171,195 +177,63 @@ export default function ProductOrderClient({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [viewMode, products.length]);
 
-  const ensureOrderId = (): string => {
-    if (orderId) return orderId;
-    const generated = generateVisitorOrderId();
-    setOrderId(generated);
-    try {
-      localStorage.setItem(ORDER_ID_STORAGE_KEY, generated);
-    } catch {}
-    return generated;
-  };
-
   const handleChangeDraft = (productId: string, nextValue: string) => {
-    setDraftValues((prev) => ({ ...prev, [productId]: nextValue }));
-    setErrorMap((prev) => {
-      if (!prev[productId]) return prev;
+    setDraftValues((prev) => {
+      const copy = { ...prev };
+      if (nextValue === "") delete copy[productId];
+      else copy[productId] = nextValue;
+      return copy;
+    });
+    setSubmitError(null);
+    setSentQuantities((prev) => {
+      if (!(productId in prev)) return prev;
       const copy = { ...prev };
       delete copy[productId];
       return copy;
     });
   };
 
-  const handleSaveSingle = async (productId: string, overrideQty?: number) => {
-    const qty =
-      overrideQty !== undefined
-        ? overrideQty
-        : parseDraftNumber(draftValues[productId] ?? "");
-
-    if (
-      overrideQty === undefined &&
-      (draftValues[productId] ?? "") === "" &&
-      !(savedQuantities[productId] > 0)
-    ) {
-      setErrorMap((prev) => ({
-        ...prev,
-        [productId]: "Enter the number of pieces needed (e.g. 50) first.",
-      }));
-      return;
+  const cartQuantities = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const product of products) {
+      const qty = parseDraftNumber(draftValues[product.id] ?? "");
+      if (qty > 0) result[product.id] = qty;
     }
+    return result;
+  }, [products, draftValues]);
 
-    setSavingMap((prev) => ({ ...prev, [productId]: true }));
-    setErrorMap((prev) => {
-      const copy = { ...prev };
-      delete copy[productId];
-      return copy;
-    });
+  const totalProductsInCart = Object.keys(cartQuantities).length;
 
+  // Sends every quantity currently entered as one new order.
+  const handleSubmitOrder = async (fromProductId: string) => {
+    if (isSubmitting || totalProductsInCart === 0) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    const fail = (message: string) =>
+      setSubmitError({ productId: fromProductId, message });
     try {
-      const activeId = ensureOrderId();
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: activeId,
-          productId,
-          quantity: qty,
-          customerName,
-          customerPhone,
-        }),
+        body: JSON.stringify({ quantities: cartQuantities }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        setErrorMap((prev) => ({
-          ...prev,
-          [productId]: data.error || "Could not save quantity.",
-        }));
+        fail(t.submitError);
         return;
       }
-
-      setSavedQuantities(data.order.quantities);
-      setUpdatedAt(data.order.updatedAt);
-      if (data.order.storageMode) setStorageMode(data.order.storageMode);
-
-      setJustSavedMap((prev) => ({ ...prev, [productId]: true }));
-      setTimeout(() => {
-        setJustSavedMap((prev) => ({ ...prev, [productId]: false }));
-      }, 2200);
-
-      const productName =
-        products.find((p) => p.id === productId)?.name ?? "Product";
-      showToast(
-        qty > 0
-          ? `Saved ${qty.toLocaleString()} pcs for ${productName}`
-          : `Cleared quantity for ${productName}`
-      );
+      setSentQuantities(cartQuantities);
+      setDraftValues({});
     } catch {
-      setErrorMap((prev) => ({
-        ...prev,
-        [productId]: "Network error while saving.",
-      }));
+      fail(t.networkError);
     } finally {
-      setSavingMap((prev) => ({ ...prev, [productId]: false }));
+      setIsSubmitting(false);
     }
   };
-
-  const unsavedCount = useMemo(() => {
-    return products.filter((p) => {
-      const draftQty = parseDraftNumber(draftValues[p.id] ?? "");
-      const savedQty = savedQuantities[p.id] ?? 0;
-      return draftQty !== savedQty;
-    }).length;
-  }, [products, draftValues, savedQuantities]);
-
-  const handleSaveAll = async () => {
-    setIsSavingAll(true);
-    try {
-      const nextQuantities: Record<string, number> = {};
-      for (const product of products) {
-        nextQuantities[product.id] = parseDraftNumber(
-          draftValues[product.id] ?? ""
-        );
-      }
-
-      const activeId = ensureOrderId();
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: activeId,
-          quantities: nextQuantities,
-          customerName,
-          customerPhone,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.error || "Could not save all quantities.");
-        return;
-      }
-      setSavedQuantities(data.order.quantities);
-      setUpdatedAt(data.order.updatedAt);
-      if (data.order.storageMode) setStorageMode(data.order.storageMode);
-      showToast("All quantities saved!");
-    } catch {
-      showToast("Network error while saving.");
-    } finally {
-      setIsSavingAll(false);
-    }
-  };
-
-  const handleSaveCustomerInfo = async (
-    nextName: string,
-    nextPhone: string
-  ): Promise<boolean> => {
-    try {
-      const activeId = ensureOrderId();
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: activeId,
-          customerName: nextName,
-          customerPhone: nextPhone,
-        }),
-      });
-      if (!res.ok) {
-        showToast("Could not save customer details.");
-        return false;
-      }
-      const data = await res.json();
-      setCustomerName(data.order.customerName);
-      setCustomerPhone(data.order.customerPhone);
-      setUpdatedAt(data.order.updatedAt);
-      showToast("Customer details saved!");
-      return true;
-    } catch {
-      showToast("Network error while saving details.");
-      return false;
-    }
-  };
-
-  const totalProductsSaved = useMemo(
-    () =>
-      products.filter((product) => (savedQuantities[product.id] ?? 0) > 0)
-        .length,
-    [products, savedQuantities]
-  );
-
-  const totalPiecesSaved = useMemo(
-    () =>
-      products.reduce(
-        (sum, product) => sum + (savedQuantities[product.id] ?? 0),
-        0
-      ),
-    [products, savedQuantities]
-  );
 
   const currentSlideProduct = products[activeSlide] ?? null;
 
   return (
-    <div className="min-h-screen pb-24">
+    <div className="min-h-screen pb-10">
       {/* Minimal Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
@@ -373,6 +247,28 @@ export default function ProductOrderClient({
           </div>
 
           <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label={t.switchLanguage}
+              className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-0.5"
+            >
+              {(["fr", "en"] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => changeLang(code)}
+                  aria-pressed={lang === code}
+                  className={`rounded-lg px-2 py-1.5 text-xs font-bold uppercase transition ${
+                    lang === code
+                      ? "bg-white text-stone-900 shadow-sm"
+                      : "text-stone-500 hover:text-stone-900"
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+
             <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-0.5">
               <button
                 type="button"
@@ -384,7 +280,7 @@ export default function ProductOrderClient({
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                <span>List</span>
+                <span>{t.list}</span>
               </button>
               <button
                 type="button"
@@ -396,18 +292,10 @@ export default function ProductOrderClient({
                 }`}
               >
                 <GalleryHorizontal className="h-3.5 w-3.5" />
-                <span>Slider</span>
+                <span>{t.slider}</span>
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsSummaryOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
-            >
-              <PackageCheck className="h-3.5 w-3.5" />
-              <span>{totalPiecesSaved.toLocaleString()} pcs</span>
-            </button>
           </div>
         </div>
       </header>
@@ -421,6 +309,7 @@ export default function ProductOrderClient({
                 <div className="relative bg-stone-50 lg:col-span-7">
                   <div className="relative">
                     <ProductImageBox
+ zoomLabel={t.zoom}
                       product={currentSlideProduct}
                       onZoom={() => setZoomedProduct(currentSlideProduct)}
                       aspectClass="h-[300px] sm:h-[420px]"
@@ -436,7 +325,7 @@ export default function ProductOrderClient({
                                 (prev - 1 + products.length) % products.length
                             )
                           }
-                          aria-label="Previous product"
+                          aria-label={t.previousProduct}
                           className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-stone-900/80 p-2.5 text-white shadow-lg ring-2 ring-white/80 backdrop-blur-sm transition hover:bg-stone-900 active:scale-95"
                         >
                           <ChevronLeft className="h-5 w-5" />
@@ -448,7 +337,7 @@ export default function ProductOrderClient({
                               (prev) => (prev + 1) % products.length
                             )
                           }
-                          aria-label="Next product"
+                          aria-label={t.nextProduct}
                           className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-stone-900/80 p-2.5 text-white shadow-lg ring-2 ring-white/80 backdrop-blur-sm transition hover:bg-stone-900 active:scale-95"
                         >
                           <ChevronRight className="h-5 w-5" />
@@ -470,7 +359,7 @@ export default function ProductOrderClient({
                         className="inline-flex items-center gap-1 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-stone-800 active:scale-95"
                       >
                         <ChevronLeft className="h-4 w-4" />
-                        Prev
+                        {t.prev}
                       </button>
                       <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-bold text-stone-700">
                         {activeSlide + 1} / {products.length}
@@ -482,7 +371,7 @@ export default function ProductOrderClient({
                         }
                         className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-brand-700 active:scale-95"
                       >
-                        Next
+                        {t.next}
                         <ChevronRight className="h-4 w-4" />
                       </button>
                     </div>
@@ -498,16 +387,18 @@ export default function ProductOrderClient({
 
                   <div className="mt-3 border-t border-stone-100 pt-3">
                     <QuantityControl
+ t={t}
                       productId={currentSlideProduct.id}
                       draftValue={draftValues[currentSlideProduct.id] ?? ""}
-                      savedQuantity={
-                        savedQuantities[currentSlideProduct.id] ?? 0
+                      sentQuantity={sentQuantities[currentSlideProduct.id] ?? 0}
+                      isSubmitting={isSubmitting}
+                      errorMessage={
+                        submitError?.productId === currentSlideProduct.id
+                          ? submitError.message
+                          : undefined
                       }
-                      isSaving={Boolean(savingMap[currentSlideProduct.id])}
-                      justSaved={Boolean(justSavedMap[currentSlideProduct.id])}
-                      errorMessage={errorMap[currentSlideProduct.id]}
                       onChangeDraft={handleChangeDraft}
-                      onSave={handleSaveSingle}
+                      onSubmit={() => handleSubmitOrder(currentSlideProduct.id)}
                     />
                   </div>
                 </div>
@@ -518,7 +409,7 @@ export default function ProductOrderClient({
             <div className="flex gap-2.5 overflow-x-auto pb-2">
               {products.map((product, index) => {
                 const isSelected = index === activeSlide;
-                const savedQty = savedQuantities[product.id] ?? 0;
+                const savedQty = cartQuantities[product.id] ?? 0;
                 return (
                   <button
                     key={product.id}
@@ -561,6 +452,7 @@ export default function ProductOrderClient({
                 className="flex flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm"
               >
                 <ProductImageBox
+ zoomLabel={t.zoom}
                   product={product}
                   onZoom={() => setZoomedProduct(product)}
                 />
@@ -571,14 +463,18 @@ export default function ProductOrderClient({
                   </h2>
 
                   <QuantityControl
+ t={t}
                     productId={product.id}
                     draftValue={draftValues[product.id] ?? ""}
-                    savedQuantity={savedQuantities[product.id] ?? 0}
-                    isSaving={Boolean(savingMap[product.id])}
-                    justSaved={Boolean(justSavedMap[product.id])}
-                    errorMessage={errorMap[product.id]}
+                    sentQuantity={sentQuantities[product.id] ?? 0}
+                    isSubmitting={isSubmitting}
+                    errorMessage={
+                      submitError?.productId === product.id
+                        ? submitError.message
+                        : undefined
+                    }
                     onChangeDraft={handleChangeDraft}
-                    onSave={handleSaveSingle}
+                    onSubmit={() => handleSubmitOrder(product.id)}
                   />
                 </div>
               </article>
@@ -586,50 +482,6 @@ export default function ProductOrderClient({
           </section>
         )}
       </main>
-
-      {/* Sticky Bottom Action Bar */}
-      {products.length > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
-            <div className="flex items-center gap-2 text-xs sm:text-sm">
-              <span className="font-bold text-stone-900">
-                {totalPiecesSaved.toLocaleString()} pcs saved
-              </span>
-              <span className="hidden text-stone-400 sm:inline">•</span>
-              <span className="hidden text-xs text-stone-500 sm:inline">
-                {totalProductsSaved} / {products.length} products
-              </span>
-              {unsavedCount > 0 && (
-                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                  {unsavedCount} unsaved
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              {unsavedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleSaveAll}
-                  disabled={isSavingAll}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:opacity-60"
-                >
-                  <SaveAll className="h-3.5 w-3.5" />
-                  {isSavingAll ? "Saving…" : `Save All (${unsavedCount})`}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsSummaryOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition hover:bg-stone-50"
-              >
-                <PackageCheck className="h-3.5 w-3.5 text-emerald-600" />
-                Summary
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Zoom Lightbox */}
       {zoomedProduct && (
@@ -644,7 +496,7 @@ export default function ProductOrderClient({
             <button
               type="button"
               onClick={() => setZoomedProduct(null)}
-              aria-label="Close preview"
+              aria-label={t.closePreview}
               className="absolute right-4 top-4 z-10 rounded-full bg-stone-900/75 p-2 text-white hover:bg-stone-900"
             >
               <X className="h-4 w-4" />
@@ -661,26 +513,6 @@ export default function ProductOrderClient({
         </div>
       )}
 
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed bottom-16 right-4 z-50 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-semibold text-white shadow-lg sm:right-6">
-          {toast}
-        </div>
-      )}
-
-      {/* Order Summary Modal */}
-      <OrderSummaryModal
-        isOpen={isSummaryOpen}
-        orderId={orderId}
-        products={products}
-        savedQuantities={savedQuantities}
-        customerName={customerName}
-        customerPhone={customerPhone}
-        updatedAt={updatedAt}
-        storageMode={storageMode}
-        onSaveCustomerInfo={handleSaveCustomerInfo}
-        onClose={() => setIsSummaryOpen(false)}
-      />
     </div>
   );
 }
