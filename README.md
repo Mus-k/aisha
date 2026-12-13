@@ -1,16 +1,31 @@
-# aisha
+# Match Breakdown
 
-Aicha Shop — Turkey Product Order Portal built with Next.js, TypeScript, and Tailwind CSS.
+Short football analysis videos (YouTube Shorts), built from real match stats:
+stat graphics with a voiceover. No match footage, club badges or player photos.
 
-## Features
-- Mobile-first **Product List** and **Product Slider** views with 30 classified product photos (`public/images/`)
-- Numbers-only pieces input synced with a range slider and quick presets (`10`, `25`, `50`, `100`, `200` pcs)
-- Independent customer order submissions persisted to Hostinger MySQL (with local JSON fallback)
-- Authenticated `/admin` dashboard with PDF export (`pdf-lib`) for individual orders and all orders combined
+## Make a video
 
-## Vercel & Hostinger Deployment
-1. Import this repository into Vercel.
-2. Add the environment variables listed in `.env.example` in **Project Settings -> Environment Variables**:
-   - `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`
-   - `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`
-3. Ensure Hostinger **Databases -> Remote MySQL** allows `%` (Any Host) for external access.
+1. Create a folder in `episodes/`, named `<date>-<home>-<away>`.
+2. Write `episode.json` in it (copy an existing one). Every number must come
+   from a published match report; list the reports under `sources`.
+3. Run:
+
+   ```bash
+   python3 make_short.py episodes/<folder>/episode.json
+   ```
+
+The video is written to `episodes/<folder>/out/short.mp4` (1080x1920, 30 fps).
+
+## Slide kinds
+
+`score`, `stats`, `timeline`, `table`, `big`, `points`. Each slide has a
+`title`, an optional `sub`, and a `voice` line that is read aloud.
+
+## Needs
+
+macOS (`say` voices), Google Chrome, ffmpeg, Python 3.
+
+## History
+
+This repository used to hold the Aicha Shop order site. Its last version is
+commit `be61e78`.

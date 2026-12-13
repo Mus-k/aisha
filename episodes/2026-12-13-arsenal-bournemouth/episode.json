@@ -1,0 +1,67 @@
+{
+  "competition": "Premier League",
+  "date_label": "13 Dec 2026",
+  "brand": "Match Breakdown",
+  "voice": "Daniel",
+  "home": { "name": "Arsenal", "color": "#ef4444" },
+  "away": { "name": "Bournemouth", "color": "#f5b301" },
+  "sources": [
+    "https://www.espn.com/soccer/report/_/gameId/401878746",
+    "https://www.skysports.com/football/arsenal-vs-bournemouth/report/559584",
+    "https://arseblog.news/2026/12/report-arsenal-4-1-bournemouth-inc-goals/"
+  ],
+  "slides": [
+    {
+      "kind": "score",
+      "title": "4-1. But was it that easy?",
+      "home_goals": 4,
+      "away_goals": 1,
+      "voice": "Arsenal four, Bournemouth one. Sounds comfortable. The numbers tell a different story."
+    },
+    {
+      "kind": "stats",
+      "title": "Bournemouth shot more",
+      "sub": "Arsenal hit the target more",
+      "rows": [
+        { "label": "Shots", "home": 13, "away": 18 },
+        { "label": "On target", "home": 8, "away": 3 },
+        { "label": "Possession", "home": 54, "away": 46, "unit": "%" }
+      ],
+      "voice": "Bournemouth actually had more shots. Eighteen to thirteen. But only three were on target. Arsenal put eight on target."
+    },
+    {
+      "kind": "timeline",
+      "title": "Two penalties changed it",
+      "events": [
+        { "minute": 9, "team": "home", "player": "Havertz", "detail": "Penalty", "score": "1-0" },
+        { "minute": 32, "team": "away", "player": "Hill", "detail": "Header", "score": "1-1" },
+        { "minute": 52, "team": "home", "player": "Odegaard", "detail": "Penalty, after VAR", "score": "2-1" },
+        { "minute": 56, "team": "home", "player": "Guimaraes", "detail": "Open play", "score": "3-1" },
+        { "minute": 75, "team": "home", "player": "Odegaard", "detail": "Open play", "score": "4-1" }
+      ],
+      "voice": "It was one all until the fifty second minute. Then a second Arsenal penalty, given after a V A R review. Both penalties came from fouls by Tyler Adams. Four minutes later, it was three one."
+    },
+    {
+      "kind": "table",
+      "title": "Six points clear",
+      "sub": "After 15 games",
+      "rows": [
+        { "pos": 1, "team": "Arsenal", "pts": 34, "highlight": true },
+        { "pos": 2, "team": "Man City", "pts": 28 },
+        { "pos": 10, "team": "Bournemouth", "pts": 22 }
+      ],
+      "voice": "The win ends a run of four straight league draws. Arsenal are now six points clear of Manchester City at the top."
+    },
+    {
+      "kind": "points",
+      "kicker": "The takeaway",
+      "title": "Clinical, not dominant",
+      "points": [
+        "Fewer shots, but 8 on target to 3",
+        "Two penalties, both converted",
+        "Three goals after half-time"
+      ],
+      "voice": "The takeaway. Arsenal did not dominate this game. They were clinical when it mattered. Follow for more match breakdowns."
+    }
+  ]
+}
